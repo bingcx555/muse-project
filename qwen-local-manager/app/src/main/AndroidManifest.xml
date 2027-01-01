@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="2" android:versionName="1.1">
+    android:versionCode="3" android:versionName="1.2">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 模型存到公共 Download/LocalAI，卸载不删除；需用户手动授权 -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <application android:label="本地AI管理器" android:icon="@drawable/ic_launcher" android:theme="@style/Theme.LocalAI"
         android:allowBackup="true" android:extractNativeLibs="true" android:largeHeap="true" android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true"

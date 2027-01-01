@@ -11,8 +11,12 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
+import android.text.method.LinkMovementMethod;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -105,15 +109,107 @@ public class MainActivity extends Activity {
         ctxSize = prefs.getInt("ctxSize", 2048);
         systemPrompt = prefs.getString("systemPrompt", DEFAULT_SYSTEM_PROMPT);
         initColors();
-        File base = getExternalFilesDir(null);
-        modelsDir = new File(base != null ? base : getFilesDir(), "models");
-        //noinspection ResultOfMethodCallIgnored
-        modelsDir.mkdirs();
+        modelsDir = resolveModelsDir();
         buildUi();
         refreshModels();
         updateChatStatus();
         // APK 不带模型：没有本地模型时，进来就给下载提示。
         if (localModelFiles().isEmpty()) showDownloadPrompt();
+    }
+
+
+    // ---------- model storage ----------
+    // Models live in the public Download/LocalAI/models folder so uninstalling
+    // the app does not delete them and a fresh install recognises them again.
+    // That needs the "all files access" grant (llama.cpp mmaps a real path);
+    // without it we fall back to the app-specific folder, which Android
+    // deletes on uninstall.
+
+    private File appModelsDir() {
+        File base = getExternalFilesDir(null);
+        return new File(base != null ? base : getFilesDir(), "models");
+    }
+
+    private File publicModelsDir() {
+        File downloads = Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS);
+        return new File(new File(downloads, "LocalAI"), "models");
+    }
+
+    private boolean hasAllFilesAccess() {
+        return Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
+    }
+
+    private File resolveModelsDir() {
+        if (hasAllFilesAccess()) {
+            File pub = publicModelsDir();
+            //noinspection ResultOfMethodCallIgnored
+            pub.mkdirs();
+            if (pub.isDirectory() && pub.canWrite()) {
+                migrateModels(appModelsDir(), pub);
+                return pub;
+            }
+        }
+        File app = appModelsDir();
+        //noinspection ResultOfMethodCallIgnored
+        app.mkdirs();
+        return app;
+    }
+
+    private boolean modelsInPublicDir() {
+        return modelsDir != null
+                && modelsDir.getAbsolutePath().equals(publicModelsDir().getAbsolutePath());
+    }
+
+    /** Move model files from the app folder to the public folder (same volume). */
+    private void migrateModels(File from, File to) {
+        if (from == null || from.equals(to) || !from.isDirectory()) return;
+        File[] files = from.listFiles((d, n) -> n.endsWith(".gguf") || n.endsWith(".part"));
+        if (files == null) return;
+        for (File f : files) {
+            File dest = new File(to, f.getName());
+            if (dest.exists() && dest.length() >= f.length()) continue;
+            if (!f.renameTo(dest)) {
+                try (InputStream in = new java.io.FileInputStream(f);
+                     FileOutputStream out = new FileOutputStream(dest)) {
+                    byte[] buf = new byte[1024 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void requestAllFilesAccess() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                Intent intent = new Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) {}
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                return;
+            } catch (Exception ignored) {}
+        }
+        toast("请在系统设置里给本应用开启「所有文件访问」");
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (modelsDir == null) return;
+        File resolved = resolveModelsDir();
+        if (!resolved.getAbsolutePath().equals(modelsDir.getAbsolutePath())) {
+            modelsDir = resolved;
+            applyAppearance();
+            toast(modelsInPublicDir()
+                    ? "模型已迁移到 Download/LocalAI/models，卸载应用不会删除"
+                    : "模型目录已切换");
+        }
     }
 
     @Override protected void onDestroy() {
@@ -345,6 +441,25 @@ public class MainActivity extends Activity {
         col.setPadding(dp(16), dp(8), dp(16), dp(24));
         scroll.addView(col);
 
+        if (!modelsInPublicDir()) {
+            LinearLayout storageCard = card();
+            storageCard.addView(text("模型存放位置", 16, cOnSurface, true));
+            TextView storageDesc = text("现在模型存在应用专属目录，卸载应用会被系统一起删除。"
+                    + "授权「所有文件访问」后，模型改存到 Download/LocalAI/models："
+                    + "卸载不删除，装新版本后授权一次就能自动识别继续用，已下载的模型会自动迁移。",
+                    14, cOnSurfaceVariant, false);
+            storageDesc.setPadding(0, dp(6), 0, dp(4));
+            storageCard.addView(storageDesc);
+            Button grant = filledBtn("授权并迁移模型");
+            grant.setOnClickListener(v -> requestAllFilesAccess());
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.END);
+            row.addView(grant);
+            storageCard.addView(row);
+            col.addView(storageCard);
+        }
+
         LinearLayout deviceCard = card();
         deviceCard.addView(text("这台手机", 16, cOnSurface, true));
         deviceInfoText = text("", 14, cOnSurfaceVariant, false);
@@ -548,10 +663,32 @@ public class MainActivity extends Activity {
         promptCard.addView(buttonRow(resetPrompt, savePrompt));
         col.addView(promptCard);
 
+        // 模型存储
+        LinearLayout storageCard = card();
+        storageCard.addView(text("模型存储", 16, cOnSurface, true));
+        TextView storageInfo = text(modelsInPublicDir()
+                ? "当前目录：Download/LocalAI/models\n卸载应用不会删除模型；重装新版本后，"
+                        + "重新授权「所有文件访问」即可自动识别。"
+                : "当前目录：应用专属目录（卸载应用会被删除）\n建议授权「所有文件访问」，"
+                        + "把模型迁移到 Download/LocalAI/models，卸载不删、新版自动识别。",
+                14, cOnSurfaceVariant, false);
+        storageInfo.setPadding(0, dp(6), 0, dp(4));
+        storageCard.addView(storageInfo);
+        if (!modelsInPublicDir()) {
+            Button grant = filledBtn("授权并迁移模型");
+            grant.setOnClickListener(v -> requestAllFilesAccess());
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.END);
+            row.addView(grant);
+            storageCard.addView(row);
+        }
+        col.addView(storageCard);
+
         // 关于
         LinearLayout aboutCard = card();
         aboutCard.addView(text("关于", 16, cOnSurface, true));
-        TextView about = text("本地 AI 管理器 v1.1\n基于 llama.cpp 的安卓本地大模型运行器，"
+        TextView about = text("本地 AI 管理器 v1.2\n基于 llama.cpp 的安卓本地大模型运行器，"
                 + "模型下载后完全离线推理，对话不离开手机。\n源码：github.com/bingcx555/muse-project",
                 14, cOnSurfaceVariant, false);
         about.setPadding(0, dp(6), 0, 0);
@@ -926,12 +1063,77 @@ public class MainActivity extends Activity {
         }
     }
 
-    private TextView addBubble(String role, String content) {
+    /** Assistant bubble with collapsible <think> section + Markdown answer. */
+    private final class Bubble {
+        final LinearLayout root;
+        private final TextView thinkHeader;
+        private final TextView thinkBody;
+        private final TextView answerView;
+        private boolean thinkCollapsed = true;
+        private boolean userToggledThink = false;
+
+        Bubble() {
+            root = new LinearLayout(MainActivity.this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackground(shape(cSurfaceContainerHigh, 18, 0));
+            root.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+            thinkHeader = text("", 14, cOnSurfaceVariant, true);
+            thinkHeader.setVisibility(View.GONE);
+            thinkHeader.setPadding(0, dp(2), 0, dp(2));
+            thinkHeader.setOnClickListener(v -> {
+                userToggledThink = true;
+                thinkCollapsed = !thinkCollapsed;
+                updateThinkVisibility();
+            });
+            root.addView(thinkHeader);
+
+            thinkBody = text("", 14, cOnSurfaceVariant, false);
+            thinkBody.setVisibility(View.GONE);
+            thinkBody.setTextIsSelectable(true);
+            thinkBody.setPadding(dp(10), dp(6), dp(4), dp(8));
+            root.addView(thinkBody);
+
+            answerView = text("", 16, cOnSurface, false);
+            answerView.setTextIsSelectable(true);
+            answerView.setMovementMethod(LinkMovementMethod.getInstance());
+            root.addView(answerView);
+        }
+
+        private void updateThinkVisibility() {
+            thinkBody.setVisibility(thinkCollapsed ? View.GONE : View.VISIBLE);
+            thinkHeader.setText((thinkCollapsed ? "▶ " : "▼ ") + thinkHeader.getTag());
+        }
+
+        void setContent(String raw, boolean streaming) {
+            Markdown md = new Markdown(cSurfaceContainer, cPrimary, cOutline);
+            Markdown.ThinkSplit split = md.splitThink(raw);
+            if (split.think != null && !split.think.isEmpty()) {
+                thinkHeader.setVisibility(View.VISIBLE);
+                String label = split.thinkOpen ? "思考中…" : "思考过程";
+                thinkHeader.setTag(label);
+                // While thinking streams in, keep it open; collapse when done,
+                // unless the user toggled it manually.
+                if (!userToggledThink) thinkCollapsed = !split.thinkOpen;
+                thinkBody.setText(md.render(split.think));
+                updateThinkVisibility();
+            } else {
+                thinkHeader.setVisibility(View.GONE);
+                thinkBody.setVisibility(View.GONE);
+            }
+            String answer = split.answer == null ? "" : split.answer;
+            if (answer.isEmpty() && streaming && split.think == null) answer = "思考中…";
+            answerView.setText(md.render(answer));
+            answerView.setVisibility(answer.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private Bubble addBubble(String role, String content) {
         displayedMessages.add(new String[]{role, content});
         return addBubbleInternal(role, content);
     }
 
-    private TextView addBubbleInternal(String role, String content) {
+    private Bubble addBubbleInternal(String role, String content) {
         boolean user = "user".equals(role);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -940,20 +1142,38 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rowLp.bottomMargin = dp(10);
         row.setLayoutParams(rowLp);
-
-        TextView tv = text(content, 16,
-                user ? cOnPrimaryContainer : cOnSurface, false);
-        tv.setBackground(shape(user ? cPrimaryContainer : cSurfaceContainerHigh, 18, 0));
-        tv.setPadding(dp(14), dp(10), dp(14), dp(10));
-        tv.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.8));
-        tv.setTextIsSelectable(true);
-        row.addView(tv);
+        if (user) {
+            TextView tv = text(content, 16, cOnPrimaryContainer, false);
+            tv.setBackground(shape(cPrimaryContainer, 18, 0));
+            tv.setPadding(dp(14), dp(10), dp(14), dp(10));
+            tv.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.8));
+            tv.setTextIsSelectable(true);
+            row.addView(tv);
+            chatContainer.addView(row);
+            scrollChatToBottom(true);
+            return null;
+        }
+        // Assistant bubbles are full width with a fixed layout so streaming
+        // text only grows downward instead of jittering sideways.
+        Bubble bubble = new Bubble();
+        bubble.root.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bubble.setContent(content, false);
+        row.addView(bubble.root);
         chatContainer.addView(row);
-        scrollChatToBottom();
-        return tv;
+        scrollChatToBottom(false);
+        return bubble;
     }
 
-    private void scrollChatToBottom() {
+    private boolean chatNearBottom() {
+        View child = chatScroll.getChildAt(0);
+        if (child == null) return true;
+        int distance = child.getHeight() - (chatScroll.getScrollY() + chatScroll.getHeight());
+        return distance < dp(240);
+    }
+
+    private void scrollChatToBottom(boolean force) {
+        if (!force && !chatNearBottom()) return;
         chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
     }
 
@@ -970,7 +1190,7 @@ public class MainActivity extends Activity {
         inputEdit.setText("");
         addBubble("user", input);
         history.add(new String[]{"user", input});
-        TextView answerView = addBubble("assistant", "思考中…");
+        Bubble answerBubble = addBubble("assistant", "");
 
         generating = true;
         sendBtn.setEnabled(false);
@@ -990,6 +1210,7 @@ public class MainActivity extends Activity {
 
             Utf8StreamDecoder decoder = new Utf8StreamDecoder();
             StringBuilder answer = new StringBuilder();
+            long[] lastUiUpdate = {0};
             long start = System.currentTimeMillis();
             int result;
             try {
@@ -997,11 +1218,17 @@ public class MainActivity extends Activity {
                     String text = decoder.decode(piece);
                     if (!text.isEmpty()) {
                         answer.append(text);
-                        String snapshot = answer.toString();
-                        runOnUiThread(() -> {
-                            answerView.setText(snapshot);
-                            scrollChatToBottom();
-                        });
+                        // Throttle UI updates: re-rendering Markdown and
+                        // re-laying out on every token makes long output jitter.
+                        long now = System.currentTimeMillis();
+                        if (now - lastUiUpdate[0] >= 60) {
+                            lastUiUpdate[0] = now;
+                            String snapshot = answer.toString();
+                            runOnUiThread(() -> {
+                                answerBubble.setContent(snapshot, true);
+                                scrollChatToBottom(false);
+                            });
+                        }
                     }
                 });
             } catch (Throwable t) {
@@ -1015,21 +1242,33 @@ public class MainActivity extends Activity {
                 stopBtn.setVisibility(View.GONE);
                 String finalText = answer.toString().trim();
                 if (tokens < 0) {
-                    answerView.setText(tokens == -4
-                            ? "（上下文满了。回模型页把上下文改大并重新加载，或重新加载模型清空对话。）"
-                            : "（生成出错，代码 " + tokens + "）");
+                    String errorText = tokens == -4
+                            ? "（上下文满了。去设置页把上下文改大并重新加载，或重新加载模型清空对话。）"
+                            : "（生成出错，代码 " + tokens + "）";
+                    answerBubble.setContent(errorText, false);
+                    replaceLastDisplayed(errorText);
                     if (!history.isEmpty()) history.remove(history.size() - 1);
                 } else {
                     if (finalText.isEmpty()) finalText = "（没有生成内容）";
-                    answerView.setText(finalText);
-                    history.add(new String[]{"assistant", finalText});
+                    answerBubble.setContent(finalText, false);
+                    replaceLastDisplayed(finalText);
+                    history.add(new String[]{"assistant", Markdown.splitThink(finalText).answer});
                     chatStatusText.setText(String.format(Locale.CHINA,
                             "● %s · 本次 %d tokens · %.1f tok/s",
                             loadedFileName, tokens, tokens * 1000.0 / elapsedMs));
                 }
-                scrollChatToBottom();
+                scrollChatToBottom(false);
             });
         });
+    }
+
+    private void replaceLastDisplayed(String content) {
+        for (int i = displayedMessages.size() - 1; i >= 0; i--) {
+            if ("assistant".equals(displayedMessages.get(i)[0])) {
+                displayedMessages.get(i)[1] = content;
+                return;
+            }
+        }
     }
 
     private String chatMlFallback(List<String> roles, List<String> contents) {
