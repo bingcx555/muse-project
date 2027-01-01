@@ -15,7 +15,7 @@ fi
 
 echo "== download model =="
 if [ ! -s model.gguf ]; then
-  curl -fL -o model.gguf "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+  curl -fL -o model.gguf "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf"
 fi
 ls -lh model.gguf
 

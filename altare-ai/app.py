@@ -11,7 +11,7 @@ TOKEN = secrets.token_hex(16)
 
 PAGE = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Qwen2.5-0.5B</title>
+<title>DeepSeek-R1-Distill-Qwen-1.5B</title>
 <style>
 *{box-sizing:border-box}
 :root{--bg:#212121;--side:#171717;--composer:#2f2f2f;--text:#ececec;--muted:#b4b4b4;--hover:#2f2f2f;--border:#ffffff1a}
@@ -46,6 +46,9 @@ header{display:flex;align-items:center;gap:6px;padding:10px 14px}
 .ai code{font-family:ui-monospace,Consolas,monospace;font-size:.92em}
 .ai :not(pre)>code{background:#ffffff14;border-radius:6px;padding:2px 6px}
 .ai ul,.ai ol{margin:0 0 12px;padding-left:24px}
+.think{color:var(--muted);font-size:14px;border-left:2px solid #ffffff26;padding-left:14px;margin-bottom:14px}
+.think summary{cursor:pointer;list-style:none;margin-bottom:6px}
+.think div{white-space:pre-wrap}
 .actions{display:flex;gap:2px;margin-top:8px;opacity:0;transition:opacity .15s}
 .turn:hover .actions{opacity:1}
 .dots span{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--muted);margin-right:4px;animation:blink 1.2s infinite}
@@ -70,15 +73,15 @@ header{display:flex;align-items:center;gap:6px;padding:10px 14px}
 <div id="main">
  <header>
   <button class="icon-btn" id="toggle" title="侧边栏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
-  <div id="model">Qwen2.5-0.5B <span>⌄</span></div>
+  <div id="model">DeepSeek-R1-Distill-Qwen-1.5B <span>⌄</span></div>
  </header>
  <div id="scroll"><div id="col"><div id="hello">有什么可以帮忙的？</div></div></div>
  <div id="composer-wrap">
   <div id="composer">
-   <textarea id="q" rows="1" placeholder="给 Qwen 发消息"></textarea>
+   <textarea id="q" rows="1" placeholder="给 DeepSeek 发消息"></textarea>
    <button id="send" disabled title="发送"><svg id="send-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
   </div>
-  <div id="note">Qwen2.5-0.5B 可能会犯错。它只有 5 亿参数，请核查重要信息。</div>
+  <div id="note">DeepSeek-R1 蒸馏版可能会犯错，请核查重要信息。</div>
  </div>
 </div>
 <script>
@@ -88,6 +91,9 @@ let sessions=JSON.parse(localStorage.getItem('ai-sessions')||'[]'),cur=null,ctrl
 function save(){localStorage.setItem('ai-sessions',JSON.stringify(sessions.slice(0,30)))}
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
 function md(s){
+ const tm=s.match(/<think>([\s\S]*?)(<\/think>|$)/);
+ if(tm){const rest=s.slice(tm[0].length);
+  return '<details class="think" open><summary>思考过程</summary><div>'+esc(tm[1].trim())+'</div></details>'+(rest.trim()?md(rest):'');}
  let h=esc(s).replace(/```(\w*)\n([\s\S]*?)(```|$)/g,(m,l,c)=>'<pre><code>'+c.replace(/\n$/,'')+'</code></pre>');
  h=h.split(/(<pre>[\s\S]*?<\/pre>)/).map(part=>{
   if(part.startsWith('<pre>'))return part;
@@ -208,11 +214,11 @@ class H(BaseHTTPRequestHandler):
         if self.path != "/chat": return self.send_html("not found", 404)
         if not self.authed(): return self.send_html("unauthorized", 401)
         try:
-            msgs = [{"role": "system", "content": "你是 Qwen2.5-0.5B，一个 5 亿参数的小型语言模型，跑在主人的免费云服务器上。用中文简洁回答。"}] + json.loads(body).get("messages", [])[-12:]
+            msgs = [{"role": "system", "content": "你是 DeepSeek-R1-Distill-Qwen-1.5B，DeepSeek-R1 蒸馏到 Qwen 的 1.5B 推理模型，跑在主人的免费云服务器上。用中文回答。"}] + json.loads(body).get("messages", [])[-12:]
         except Exception:
             return self.send_html("bad request", 400)
-        payload = json.dumps({"model": "qwen2.5-0.5b", "messages": msgs,
-                              "stream": True, "temperature": 0.7, "max_tokens": 512}).encode()
+        payload = json.dumps({"model": "deepseek-r1-distill-qwen-1.5b", "messages": msgs,
+                              "stream": True, "temperature": 0.6, "top_p": 0.95, "max_tokens": 2048}).encode()
         req = urllib.request.Request(LLAMA + "/v1/chat/completions", data=payload,
                                      headers={"Content-Type": "application/json"})
         try:
