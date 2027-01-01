@@ -38,7 +38,7 @@ document.getElementById('f').onsubmit=async e=>{
  const out=add('ai','思考中…');let acc='';
  try{
   const r=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:history})});
-  if(!r.ok)throw new Error(await r.text());
+  if(!r.ok)throw new Error('服务器暂时没响应（'+r.status+'），等一会儿刷新页面再试');
   const reader=r.body.getReader(),dec=new TextDecoder();let buf='';
   while(true){const{done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});
    let i;while((i=buf.indexOf('\\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
@@ -91,7 +91,7 @@ class H(BaseHTTPRequestHandler):
         if self.path != "/chat": return self.send_html("not found", 404)
         if not self.authed(): return self.send_html("unauthorized", 401)
         try:
-            msgs = json.loads(body).get("messages", [])[-12:]
+            msgs = [{"role": "system", "content": "你是 Qwen2.5-0.5B，一个 5 亿参数的小型语言模型，跑在主人的免费云服务器上。用中文简洁回答。"}] + json.loads(body).get("messages", [])[-12:]
         except Exception:
             return self.send_html("bad request", 400)
         payload = json.dumps({"model": "qwen2.5-0.5b", "messages": msgs,
