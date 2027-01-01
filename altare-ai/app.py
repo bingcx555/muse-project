@@ -147,7 +147,7 @@ async function submit(){
  bubble('me',text);cur.msgs.push({role:'user',content:text});
  if(cur.msgs.length===1){cur.title=text.slice(0,24);renderChats();}
  save();
- const {t,d}=bubble('ai','');let acc='';
+ const {t,d}=bubble('ai','');let acc='',think='';
  ctrl=new AbortController();send.disabled=false;
  document.getElementById('send-icon').innerHTML='<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>';
  try{
@@ -158,9 +158,10 @@ async function submit(){
   while(true){const{done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});
    let i;while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
     if(line.startsWith('data: ')&&line!=='data: [DONE]'){try{const j=JSON.parse(line.slice(6));
-     const delta=j.choices?.[0]?.delta?.content||'';acc+=delta;d.innerHTML=md(acc);scroll.scrollTop=scroll.scrollHeight;}catch(_){}}}}
+     const dl=j.choices?.[0]?.delta||{};acc+=dl.content||'';think+=dl.reasoning_content||'';
+     d.innerHTML=md((think?'<think>'+think+'</think>':'')+acc);scroll.scrollTop=scroll.scrollHeight;}catch(_){}}}}
  }catch(err){if(err.name!=='AbortError')d.innerHTML=md(acc||('出错了：'+err.message));}
- if(acc){cur.msgs.push({role:'assistant',content:acc});save();addActions(t,acc);}
+ if(acc||think){cur.msgs.push({role:'assistant',content:acc||think});save();addActions(t,acc||think);}
  ctrl=null;send.disabled=!q.value.trim();
  document.getElementById('send-icon').innerHTML='<path d="M12 19V5M5 12l7-7 7 7"/>';
  q.focus();
