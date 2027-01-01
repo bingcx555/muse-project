@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -54,7 +55,11 @@ import java.util.concurrent.Executors;
  */
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 1001;
-    private static final String SYSTEM_PROMPT = "你是一个乐于助人的中文 AI 助手，回答简洁准确。";
+    private static final String DEFAULT_SYSTEM_PROMPT = "你是一个乐于助人的中文 AI 助手，回答简洁准确。";
+    private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
+    private SharedPreferences prefs;
+    private int colorScheme = 0;   // index into SCHEMES
+    private int themeMode = 0;     // 0 跟随系统, 1 浅色, 2 深色
 
     // Material 3 color tokens (baseline purple scheme), light / dark.
     private boolean dark;
@@ -64,13 +69,13 @@ public class MainActivity extends Activity {
             cOutline, cOutlineVariant;
 
     private File modelsDir;
-    private LinearLayout modelsContainer, chatContainer, navModels, navChat;
+    private LinearLayout modelsContainer, chatContainer, navModels, navChat, navSettings;
     private ScrollView chatScroll;
     private TextView deviceInfoText, chatStatusText;
     private EditText inputEdit;
     private Button sendBtn, stopBtn;
-    private View modelsPage, chatPage;
-    private boolean onModelsTab = true;
+    private View modelsPage, chatPage, settingsPage;
+    private int currentTab = 0; // 0 模型, 1 对话, 2 设置
 
     private final ExecutorService engineExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService downloadExecutor = Executors.newCachedThreadPool();
@@ -78,6 +83,7 @@ public class MainActivity extends Activity {
     private final Set<String> downloading = new HashSet<>();
     private final Map<String, ModelViews> modelViews = new HashMap<>();
     private final List<String[]> history = new ArrayList<>();
+    private final List<String[]> displayedMessages = new ArrayList<>();
 
     private String loadedFileName = null;
     private boolean generating = false;
@@ -92,8 +98,12 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        dark = (getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        colorScheme = prefs.getInt("colorScheme", 0);
+        themeMode = prefs.getInt("themeMode", 0);
+        temperature = prefs.getFloat("temperature", 0.7f);
+        ctxSize = prefs.getInt("ctxSize", 2048);
+        systemPrompt = prefs.getString("systemPrompt", DEFAULT_SYSTEM_PROMPT);
         initColors();
         File base = getExternalFilesDir(null);
         modelsDir = new File(base != null ? base : getFilesDir(), "models");
@@ -113,24 +123,48 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    // Material 3 color schemes: {name, light tokens, dark tokens}
+    // token order: primary, onPrimary, primaryContainer, onPrimaryContainer,
+    // secondaryContainer, onSecondaryContainer, surface, surfaceContainer,
+    // surfaceContainerLow, surfaceContainerHigh, onSurface, onSurfaceVariant,
+    // outline, outlineVariant
+    private static final Object[][] SCHEMES = {
+        {"紫 · 基线", new int[]{0xFF6750A4,0xFFFFFFFF,0xFFEADDFF,0xFF21005D,0xFFE8DEF8,0xFF1D192B,0xFFFEF7FF,0xFFF3EDF7,0xFFF7F2FA,0xFFECE6F0,0xFF1D1B20,0xFF49454F,0xFF79747E,0xFFCAC4D0},
+                      new int[]{0xFFD0BCFF,0xFF381E72,0xFF4F378B,0xFFEADDFF,0xFF4A4458,0xFFE8DEF8,0xFF141218,0xFF211F26,0xFF1D1B20,0xFF2B2930,0xFFE6E0E9,0xFFCAC4D0,0xFF938F99,0xFF49454F}},
+        {"蓝 · 海洋", new int[]{0xFF0061A4,0xFFFFFFFF,0xFFD1E4FF,0xFF001D36,0xFFD7E3F8,0xFF101C2B,0xFFF8F9FF,0xFFECEEF4,0xFFF2F3FA,0xFFE1E2E8,0xFF191C20,0xFF43474E,0xFF73777F,0xFFC3C7CF},
+                      new int[]{0xFF9ECAFF,0xFF003258,0xFF00497D,0xFFD1E4FF,0xFF3B4858,0xFFD7E3F8,0xFF101418,0xFF1C2024,0xFF191C20,0xFF262A2F,0xFFE1E2E8,0xFFC3C7CF,0xFF8D9199,0xFF43474E}},
+        {"绿 · 森林", new int[]{0xFF386A20,0xFFFFFFFF,0xFFB8F397,0xFF042100,0xFFD8E7CB,0xFF131E0D,0xFFF8FAF0,0xFFECEFE3,0xFFF2F5E9,0xFFE1E4D8,0xFF191D16,0xFF44483E,0xFF75796C,0xFFC5C8BB},
+                      new int[]{0xFF9CD67D,0xFF0C3900,0xFF205106,0xFFB8F397,0xFF3E4A35,0xFFD8E7CB,0xFF11140E,0xFF1E211A,0xFF191D16,0xFF292D25,0xFFE1E4D8,0xFFC5C8BB,0xFF8F9285,0xFF44483E}},
+        {"橙 · 暖阳", new int[]{0xFF8B5000,0xFFFFFFFF,0xFFFFDCBE,0xFF2C1600,0xFFF8DEC8,0xFF271904,0xFFFFF8F4,0xFFF6ECE4,0xFFFCF1E9,0xFFF0E0D4,0xFF201A15,0xFF51443A,0xFF837468,0xFFD5C3B5},
+                      new int[]{0xFFFFB868,0xFF4A2800,0xFF6A3B00,0xFFFFDCBE,0xFF5B4130,0xFFF8DEC8,0xFF18120C,0xFF261E17,0xFF201A15,0xFF322820,0xFFEEE0D5,0xFFD5C3B5,0xFF9C8E82,0xFF51443A}},
+        {"粉 · 樱花", new int[]{0xFF9C4146,0xFFFFFFFF,0xFFFFDADA,0xFF40000B,0xFFF8DDDC,0xFF2C1516,0xFFFFF8F7,0xFFF6ECEB,0xFFFCF1F0,0xFFF0E0DF,0xFF201A1A,0xFF534343,0xFF857373,0xFFD8C2C2},
+                      new int[]{0xFFFFB3B3,0xFF5F131C,0xFF7E2A30,0xFFFFDADA,0xFF5B3F40,0xFFF8DDDC,0xFF1A1111,0xFF271D1D,0xFF201A1A,0xFF332828,0xFFF0DFDF,0xFFD8C2C2,0xFFA08C8C,0xFF534343}},
+        {"青 · 湖水", new int[]{0xFF00696D,0xFFFFFFFF,0xFF6FF6FC,0xFF002022,0xFFCDE8E9,0xFF051F21,0xFFF4FBFB,0xFFE6F0F0,0xFFEDF5F5,0xFFDBE6E6,0xFF161D1D,0xFF3F4848,0xFF6F7979,0xFFBFC9C9},
+                      new int[]{0xFF82D3D8,0xFF00373A,0xFF004F52,0xFF6FF6FC,0xFF324B4C,0xFFCDE8E9,0xFF0E1515,0xFF1B2222,0xFF161D1D,0xFF252D2D,0xFFDBE6E6,0xFFBFC9C9,0xFF899393,0xFF3F4848}},
+    };
+
     private void initColors() {
-        if (!dark) {
-            cPrimary = 0xFF6750A4; cOnPrimary = 0xFFFFFFFF;
-            cPrimaryContainer = 0xFFEADDFF; cOnPrimaryContainer = 0xFF21005D;
-            cSecondaryContainer = 0xFFE8DEF8; cOnSecondaryContainer = 0xFF1D192B;
-            cSurface = 0xFFFEF7FF; cSurfaceContainer = 0xFFF3EDF7;
-            cSurfaceContainerLow = 0xFFF7F2FA; cSurfaceContainerHigh = 0xFFECE6F0;
-            cOnSurface = 0xFF1D1B20; cOnSurfaceVariant = 0xFF49454F;
-            cOutline = 0xFF79747E; cOutlineVariant = 0xFFCAC4D0;
-        } else {
-            cPrimary = 0xFFD0BCFF; cOnPrimary = 0xFF381E72;
-            cPrimaryContainer = 0xFF4F378B; cOnPrimaryContainer = 0xFFEADDFF;
-            cSecondaryContainer = 0xFF4A4458; cOnSecondaryContainer = 0xFFE8DEF8;
-            cSurface = 0xFF141218; cSurfaceContainer = 0xFF211F26;
-            cSurfaceContainerLow = 0xFF1D1B20; cSurfaceContainerHigh = 0xFF2B2930;
-            cOnSurface = 0xFFE6E0E9; cOnSurfaceVariant = 0xFFCAC4D0;
-            cOutline = 0xFF938F99; cOutlineVariant = 0xFF49454F;
-        }
+        boolean systemDark = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        dark = themeMode == 2 || (themeMode == 0 && systemDark);
+        int idx = Math.max(0, Math.min(colorScheme, SCHEMES.length - 1));
+        int[] t = (int[]) SCHEMES[idx][dark ? 2 : 1];
+        cPrimary = t[0]; cOnPrimary = t[1]; cPrimaryContainer = t[2];
+        cOnPrimaryContainer = t[3]; cSecondaryContainer = t[4];
+        cOnSecondaryContainer = t[5]; cSurface = t[6]; cSurfaceContainer = t[7];
+        cSurfaceContainerLow = t[8]; cSurfaceContainerHigh = t[9];
+        cOnSurface = t[10]; cOnSurfaceVariant = t[11]; cOutline = t[12];
+        cOutlineVariant = t[13];
+    }
+
+    /** Rebuild the whole UI with the new colors, preserving chat + loaded model. */
+    private void applyAppearance() {
+        initColors();
+        buildUi();
+        refreshModels();
+        for (String[] msg : displayedMessages) addBubbleInternal(msg[0], msg[1]);
+        updateChatStatus();
+        switchTab(currentTab);
     }
 
     // ---------- Material 3 component helpers ----------
@@ -228,9 +262,12 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         modelsPage = buildModelsPage();
         chatPage = buildChatPage();
+        settingsPage = buildSettingsPage();
         chatPage.setVisibility(View.GONE);
+        settingsPage.setVisibility(View.GONE);
         pages.addView(modelsPage);
         pages.addView(chatPage);
+        pages.addView(settingsPage);
         root.addView(pages);
 
         root.addView(buildBottomNav());
@@ -242,12 +279,15 @@ public class MainActivity extends Activity {
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setBackgroundColor(cSurfaceContainer);
         nav.setPadding(dp(8), dp(8), dp(8), dp(12));
-        navModels = navItem(R.drawable.ic_models, "模型", true);
-        navChat = navItem(R.drawable.ic_chat, "对话", false);
-        navModels.setOnClickListener(v -> switchTab(true));
-        navChat.setOnClickListener(v -> switchTab(false));
+        navModels = navItem(R.drawable.ic_models, "模型", currentTab == 0);
+        navChat = navItem(R.drawable.ic_chat, "对话", currentTab == 1);
+        navSettings = navItem(R.drawable.ic_settings, "设置", currentTab == 2);
+        navModels.setOnClickListener(v -> switchTab(0));
+        navChat.setOnClickListener(v -> switchTab(1));
+        navSettings.setOnClickListener(v -> switchTab(2));
         nav.addView(navModels);
         nav.addView(navChat);
+        nav.addView(navSettings);
         return nav;
     }
 
@@ -277,12 +317,14 @@ public class MainActivity extends Activity {
         return item;
     }
 
-    private void switchTab(boolean models) {
-        onModelsTab = models;
-        modelsPage.setVisibility(models ? View.VISIBLE : View.GONE);
-        chatPage.setVisibility(models ? View.GONE : View.VISIBLE);
-        updateNavItem(navModels, models);
-        updateNavItem(navChat, !models);
+    private void switchTab(int tab) {
+        currentTab = tab;
+        modelsPage.setVisibility(tab == 0 ? View.VISIBLE : View.GONE);
+        chatPage.setVisibility(tab == 1 ? View.VISIBLE : View.GONE);
+        settingsPage.setVisibility(tab == 2 ? View.VISIBLE : View.GONE);
+        updateNavItem(navModels, tab == 0);
+        updateNavItem(navChat, tab == 1);
+        updateNavItem(navSettings, tab == 2);
     }
 
     private void updateNavItem(LinearLayout item, boolean selected) {
@@ -334,19 +376,113 @@ public class MainActivity extends Activity {
         importCard.addView(buttonRow(importBtn));
         col.addView(importCard);
 
+        return scroll;
+    }
+
+    private void styleChips(Button[] chips, int[] sizes) {
+        for (int i = 0; i < chips.length; i++) {
+            boolean selected = sizes[i] == ctxSize;
+            chips[i].setBackground(selected
+                    ? shape(cSecondaryContainer, 8, 0)
+                    : shape(Color.TRANSPARENT, 8, cOutline));
+            chips[i].setTextColor(selected ? cOnSecondaryContainer : cOnSurfaceVariant);
+        }
+    }
+
+
+    private View buildSettingsPage() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(16), dp(8), dp(16), dp(24));
+        scroll.addView(col);
+
+        // 外观：配色方案
+        LinearLayout appearanceCard = card();
+        appearanceCard.addView(text("外观", 16, cOnSurface, true));
+        TextView schemeLabel = text("配色方案（Material 3）", 14, cOnSurfaceVariant, false);
+        schemeLabel.setPadding(0, dp(12), 0, dp(10));
+        appearanceCard.addView(schemeLabel);
+        LinearLayout schemeRow = new LinearLayout(this);
+        schemeRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < SCHEMES.length; i++) {
+            int idx = i;
+            int[] light = (int[]) SCHEMES[i][1];
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            View dot = new View(this);
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(light[0]);
+            if (idx == colorScheme) circle.setStroke(dp(3), cOnSurface);
+            dot.setBackground(circle);
+            dot.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+            item.addView(dot);
+            TextView name = text(((String) SCHEMES[i][0]).split(" ")[0], 12,
+                    idx == colorScheme ? cOnSurface : cOnSurfaceVariant, idx == colorScheme);
+            name.setPadding(0, dp(6), 0, 0);
+            item.addView(name);
+            item.setOnClickListener(v -> {
+                if (colorScheme == idx) return;
+                colorScheme = idx;
+                prefs.edit().putInt("colorScheme", idx).apply();
+                applyAppearance();
+                toast("已切换配色：" + SCHEMES[idx][0]);
+            });
+            schemeRow.addView(item);
+        }
+        appearanceCard.addView(schemeRow);
+
+        TextView modeLabel = text("深浅模式", 14, cOnSurfaceVariant, false);
+        modeLabel.setPadding(0, dp(16), 0, dp(8));
+        appearanceCard.addView(modeLabel);
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] modes = {"跟随系统", "浅色", "深色"};
+        Button[] modeBtns = new Button[3];
+        for (int i = 0; i < modes.length; i++) {
+            int mode = i;
+            Button b = outlinedBtn(modes[i]);
+            modeBtns[i] = b;
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.rightMargin = dp(8);
+            b.setLayoutParams(mlp);
+            b.setOnClickListener(v -> {
+                if (themeMode == mode) return;
+                themeMode = mode;
+                prefs.edit().putInt("themeMode", mode).apply();
+                applyAppearance();
+            });
+            modeRow.addView(b);
+        }
+        for (int i = 0; i < modeBtns.length; i++) {
+            boolean selected = i == themeMode;
+            modeBtns[i].setBackground(selected
+                    ? shape(cSecondaryContainer, 8, 0)
+                    : shape(Color.TRANSPARENT, 8, cOutline));
+            modeBtns[i].setTextColor(selected ? cOnSecondaryContainer : cOnSurfaceVariant);
+        }
+        appearanceCard.addView(modeRow);
+        col.addView(appearanceCard);
+
         LinearLayout settingsCard = card();
         settingsCard.addView(text("推理设置", 16, cOnSurface, true));
-        TextView tempLabel = text("温度 0.7（越高越发散）", 14, cOnSurfaceVariant, false);
+        TextView tempLabel = text(String.format(Locale.CHINA, "温度 %.1f（越高越发散）", temperature), 14, cOnSurfaceVariant, false);
         tempLabel.setPadding(0, dp(12), 0, dp(4));
         settingsCard.addView(tempLabel);
         SeekBar slider = new SeekBar(this);
         slider.setMax(11); // 0.1 .. 1.2 step 0.1
-        slider.setProgress(6);
+        slider.setProgress(Math.max(0, Math.min(11, Math.round((temperature - 0.1f) / 0.1f))));
         slider.getProgressDrawable().setTint(cPrimary);
         slider.getThumb().setTint(cPrimary);
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 temperature = 0.1f + p * 0.1f;
+                prefs.edit().putFloat("temperature", temperature).apply();
                 tempLabel.setText(String.format(Locale.CHINA, "温度 %.1f（越高越发散）", temperature));
             }
             @Override public void onStartTrackingTouch(SeekBar s) {}
@@ -370,6 +506,7 @@ public class MainActivity extends Activity {
             chip.setLayoutParams(clp);
             chip.setOnClickListener(v -> {
                 ctxSize = size;
+                prefs.edit().putInt("ctxSize", ctxSize).apply();
                 styleChips(chipBtns, sizes);
             });
             chips.addView(chip);
@@ -377,17 +514,50 @@ public class MainActivity extends Activity {
         styleChips(chipBtns, sizes);
         settingsCard.addView(chips);
         col.addView(settingsCard);
-        return scroll;
-    }
 
-    private void styleChips(Button[] chips, int[] sizes) {
-        for (int i = 0; i < chips.length; i++) {
-            boolean selected = sizes[i] == ctxSize;
-            chips[i].setBackground(selected
-                    ? shape(cSecondaryContainer, 8, 0)
-                    : shape(Color.TRANSPARENT, 8, cOutline));
-            chips[i].setTextColor(selected ? cOnSecondaryContainer : cOnSurfaceVariant);
-        }
+        // 系统提示词
+        LinearLayout promptCard = card();
+        promptCard.addView(text("系统提示词", 16, cOnSurface, true));
+        TextView promptDesc = text("每次对话开头给模型的角色设定，改完对下一条消息生效。",
+                14, cOnSurfaceVariant, false);
+        promptDesc.setPadding(0, dp(6), 0, dp(10));
+        promptCard.addView(promptDesc);
+        EditText promptEdit = new EditText(this);
+        promptEdit.setText(systemPrompt);
+        promptEdit.setTextColor(cOnSurface);
+        promptEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        promptEdit.setBackground(shape(cSurface, 12, cOutline));
+        promptEdit.setPadding(dp(14), dp(12), dp(14), dp(12));
+        promptEdit.setMinLines(2);
+        promptCard.addView(promptEdit);
+        Button savePrompt = filledBtn("保存");
+        savePrompt.setOnClickListener(v -> {
+            String value = promptEdit.getText().toString().trim();
+            if (value.isEmpty()) value = DEFAULT_SYSTEM_PROMPT;
+            systemPrompt = value;
+            prefs.edit().putString("systemPrompt", value).apply();
+            toast("系统提示词已保存");
+        });
+        Button resetPrompt = outlinedBtn("恢复默认");
+        resetPrompt.setOnClickListener(v -> {
+            systemPrompt = DEFAULT_SYSTEM_PROMPT;
+            promptEdit.setText(DEFAULT_SYSTEM_PROMPT);
+            prefs.edit().putString("systemPrompt", DEFAULT_SYSTEM_PROMPT).apply();
+            toast("已恢复默认");
+        });
+        promptCard.addView(buttonRow(resetPrompt, savePrompt));
+        col.addView(promptCard);
+
+        // 关于
+        LinearLayout aboutCard = card();
+        aboutCard.addView(text("关于", 16, cOnSurface, true));
+        TextView about = text("本地 AI 管理器 v1.1\n基于 llama.cpp 的安卓本地大模型运行器，"
+                + "模型下载后完全离线推理，对话不离开手机。\n源码：github.com/bingcx555/muse-project",
+                14, cOnSurfaceVariant, false);
+        about.setPadding(0, dp(6), 0, 0);
+        aboutCard.addView(about);
+        col.addView(aboutCard);
+        return scroll;
     }
 
     private View buildChatPage() {
@@ -543,7 +713,7 @@ public class MainActivity extends Activity {
             views.secondary.setVisibility(View.GONE);
         } else if (isLoaded) {
             views.primary.setText("去对话");
-            views.primary.setOnClickListener(v -> switchTab(false));
+            views.primary.setOnClickListener(v -> switchTab(1));
             views.secondary.setText("卸载");
             views.secondary.setOnClickListener(v -> unloadModel());
         } else {
@@ -567,7 +737,7 @@ public class MainActivity extends Activity {
         body.addView(meta);
         Button primary = filledBtn(isLoaded ? "去对话" : "加载并对话");
         primary.setOnClickListener(v -> {
-            if (isLoaded) switchTab(false); else loadModel(file);
+            if (isLoaded) switchTab(1); else loadModel(file);
         });
         Button secondary = outlinedBtn(isLoaded ? "卸载" : "删除");
         secondary.setOnClickListener(v -> {
@@ -660,11 +830,12 @@ public class MainActivity extends Activity {
                 if (err == null) {
                     loadedFileName = file.getName();
                     history.clear();
+                    displayedMessages.clear();
                     chatContainer.removeAllViews();
                     addBubble("assistant", "模型已加载，我现在完全在你手机上运行。问我点什么吧。");
                     refreshModels();
                     updateChatStatus();
-                    switchTab(false);
+                    switchTab(1);
                 } else {
                     loadedFileName = null;
                     refreshModels();
@@ -756,6 +927,11 @@ public class MainActivity extends Activity {
     }
 
     private TextView addBubble(String role, String content) {
+        displayedMessages.add(new String[]{role, content});
+        return addBubbleInternal(role, content);
+    }
+
+    private TextView addBubbleInternal(String role, String content) {
         boolean user = "user".equals(role);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -787,7 +963,7 @@ public class MainActivity extends Activity {
         if (input.isEmpty() || generating) return;
         if (loadedFileName == null) {
             toast("先下载并加载一个模型");
-            switchTab(true);
+            switchTab(0);
             if (localModelFiles().isEmpty()) showDownloadPrompt();
             return;
         }
@@ -801,7 +977,7 @@ public class MainActivity extends Activity {
         stopBtn.setVisibility(View.VISIBLE);
 
         List<String> roles = new ArrayList<>(), contents = new ArrayList<>();
-        roles.add("system"); contents.add(SYSTEM_PROMPT);
+        roles.add("system"); contents.add(systemPrompt);
         for (String[] turn : history) { roles.add(turn[0]); contents.add(turn[1]); }
 
         engineExecutor.execute(() -> {
