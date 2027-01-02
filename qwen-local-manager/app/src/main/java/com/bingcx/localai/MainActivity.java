@@ -3,13 +3,18 @@ package com.bingcx.localai;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -24,6 +29,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -243,6 +249,41 @@ public class MainActivity extends Activity {
         boolean systemDark = (getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         dark = themeMode == 2 || (themeMode == 0 && systemDark);
+        // Material You dynamic color (Android 12+): tokens from the wallpaper.
+        if (colorScheme == SCHEMES.length && Build.VERSION.SDK_INT >= 31) {
+            if (!dark) {
+                cPrimary = getColor(android.R.color.system_accent1_600);
+                cOnPrimary = 0xFFFFFFFF;
+                cPrimaryContainer = getColor(android.R.color.system_accent1_100);
+                cOnPrimaryContainer = getColor(android.R.color.system_accent1_900);
+                cSecondaryContainer = getColor(android.R.color.system_accent2_100);
+                cOnSecondaryContainer = getColor(android.R.color.system_accent2_900);
+                cSurface = getColor(android.R.color.system_neutral1_50);
+                cSurfaceContainer = getColor(android.R.color.system_neutral2_100);
+                cSurfaceContainerLow = getColor(android.R.color.system_neutral2_50);
+                cSurfaceContainerHigh = getColor(android.R.color.system_neutral2_200);
+                cOnSurface = getColor(android.R.color.system_neutral1_900);
+                cOnSurfaceVariant = getColor(android.R.color.system_neutral2_700);
+                cOutline = getColor(android.R.color.system_neutral2_500);
+                cOutlineVariant = getColor(android.R.color.system_neutral2_200);
+            } else {
+                cPrimary = getColor(android.R.color.system_accent1_200);
+                cOnPrimary = getColor(android.R.color.system_accent1_800);
+                cPrimaryContainer = getColor(android.R.color.system_accent1_700);
+                cOnPrimaryContainer = getColor(android.R.color.system_accent1_100);
+                cSecondaryContainer = getColor(android.R.color.system_accent2_700);
+                cOnSecondaryContainer = getColor(android.R.color.system_accent2_100);
+                cSurface = getColor(android.R.color.system_neutral1_900);
+                cSurfaceContainer = getColor(android.R.color.system_neutral2_800);
+                cSurfaceContainerLow = getColor(android.R.color.system_neutral2_900);
+                cSurfaceContainerHigh = getColor(android.R.color.system_neutral2_700);
+                cOnSurface = getColor(android.R.color.system_neutral1_100);
+                cOnSurfaceVariant = getColor(android.R.color.system_neutral2_200);
+                cOutline = getColor(android.R.color.system_neutral2_400);
+                cOutlineVariant = getColor(android.R.color.system_neutral2_700);
+            }
+            return;
+        }
         int idx = Math.max(0, Math.min(colorScheme, SCHEMES.length - 1));
         int[] t = (int[]) SCHEMES[idx][dark ? 2 : 1];
         cPrimary = t[0]; cOnPrimary = t[1]; cPrimaryContainer = t[2];
@@ -275,6 +316,14 @@ public class MainActivity extends Activity {
         return d;
     }
 
+    /** M3 state layer: ripple feedback clipped to the component shape. */
+    private RippleDrawable rippleBg(int fill, int radiusDp, int strokeColor) {
+        int ripple = Color.argb(48, Color.red(cOnSurface),
+                Color.green(cOnSurface), Color.blue(cOnSurface));
+        return new RippleDrawable(ColorStateList.valueOf(ripple),
+                shape(fill, radiusDp, strokeColor), shape(Color.WHITE, radiusDp, 0));
+    }
+
     /** M3 type scale: size in sp, medium weight for titles/labels. */
     private TextView text(String s, float sp, int color, boolean medium) {
         TextView t = new TextView(this);
@@ -305,7 +354,7 @@ public class MainActivity extends Activity {
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         b.setTextColor(cOnPrimary);
-        b.setBackground(shape(cPrimary, 20, 0));
+        b.setBackground(rippleBg(cPrimary, 20, 0));
         b.setPadding(dp(20), dp(10), dp(20), dp(10));
         b.setMinHeight(dp(40));
         b.setStateListAnimator(null);
@@ -315,7 +364,7 @@ public class MainActivity extends Activity {
     private Button outlinedBtn(String label) {
         Button b = filledBtn(label);
         b.setTextColor(cPrimary);
-        b.setBackground(shape(Color.TRANSPARENT, 20, cOutline));
+        b.setBackground(rippleBg(Color.TRANSPARENT, 20, cOutline));
         return b;
     }
 
@@ -339,7 +388,15 @@ public class MainActivity extends Activity {
 
     // ---------- layout ----------
 
+    private FrameLayout rootWrap;
+
     private void buildUi() {
+        getWindow().setStatusBarColor(cSurface);
+        getWindow().setNavigationBarColor(cSurfaceContainer);
+        int flags = getWindow().getDecorView().getSystemUiVisibility();
+        if (dark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(cSurface);
@@ -367,7 +424,9 @@ public class MainActivity extends Activity {
         root.addView(pages);
 
         root.addView(buildBottomNav());
-        setContentView(root);
+        rootWrap = new FrameLayout(this);
+        rootWrap.addView(root);
+        setContentView(rootWrap);
     }
 
     private View buildBottomNav() {
@@ -393,11 +452,12 @@ public class MainActivity extends Activity {
         item.setGravity(Gravity.CENTER);
         item.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        item.setBackground(rippleBg(Color.TRANSPARENT, 16, 0));
         // Selected indicator pill (M3 navigation bar)
         LinearLayout pill = new LinearLayout(this);
         pill.setGravity(Gravity.CENTER);
         pill.setPadding(dp(20), dp(4), dp(20), dp(4));
-        pill.setBackground(selected ? shape(cSecondaryContainer, 16, 0) : null);
+        pill.setBackground(selected ? rippleBg(cSecondaryContainer, 16, 0) : null);
         pill.setTag("pill");
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
@@ -427,7 +487,7 @@ public class MainActivity extends Activity {
         View pill = item.findViewWithTag("pill");
         ImageView icon = item.findViewWithTag("icon");
         TextView label = item.findViewWithTag("label");
-        pill.setBackground(selected ? shape(cSecondaryContainer, 16, 0) : null);
+        pill.setBackground(selected ? rippleBg(cSecondaryContainer, 16, 0) : null);
         icon.setColorFilter(selected ? cOnSecondaryContainer : cOnSurfaceVariant);
         label.setTextColor(selected ? cOnSurface : cOnSurfaceVariant);
         label.setTypeface(Typeface.create(
@@ -528,6 +588,8 @@ public class MainActivity extends Activity {
             item.setGravity(Gravity.CENTER);
             item.setLayoutParams(new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            item.setBackground(rippleBg(Color.TRANSPARENT, 12, 0));
+            item.setPadding(0, dp(6), 0, dp(6));
             View dot = new View(this);
             GradientDrawable circle = new GradientDrawable();
             circle.setShape(GradientDrawable.OVAL);
@@ -546,6 +608,38 @@ public class MainActivity extends Activity {
                 prefs.edit().putInt("colorScheme", idx).apply();
                 applyAppearance();
                 toast("已切换配色：" + SCHEMES[idx][0]);
+            });
+            schemeRow.addView(item);
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            item.setBackground(rippleBg(Color.TRANSPARENT, 12, 0));
+            item.setPadding(0, dp(6), 0, dp(6));
+            View dot = new View(this);
+            GradientDrawable circle = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{getColor(android.R.color.system_accent1_400),
+                            getColor(android.R.color.system_accent3_400)});
+            circle.setShape(GradientDrawable.OVAL);
+            if (colorScheme == SCHEMES.length) circle.setStroke(dp(3), cOnSurface);
+            dot.setBackground(circle);
+            dot.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+            item.addView(dot);
+            TextView name = text("壁纸", 12,
+                    colorScheme == SCHEMES.length ? cOnSurface : cOnSurfaceVariant,
+                    colorScheme == SCHEMES.length);
+            name.setPadding(0, dp(6), 0, 0);
+            item.addView(name);
+            item.setOnClickListener(v -> {
+                if (colorScheme == SCHEMES.length) return;
+                colorScheme = SCHEMES.length;
+                prefs.edit().putInt("colorScheme", colorScheme).apply();
+                applyAppearance();
+                toast("已切换配色：跟随壁纸（Material You）");
             });
             schemeRow.addView(item);
         }
@@ -577,8 +671,8 @@ public class MainActivity extends Activity {
         for (int i = 0; i < modeBtns.length; i++) {
             boolean selected = i == themeMode;
             modeBtns[i].setBackground(selected
-                    ? shape(cSecondaryContainer, 8, 0)
-                    : shape(Color.TRANSPARENT, 8, cOutline));
+                    ? rippleBg(cSecondaryContainer, 8, 0)
+                    : rippleBg(Color.TRANSPARENT, 8, cOutline));
             modeBtns[i].setTextColor(selected ? cOnSecondaryContainer : cOnSurfaceVariant);
         }
         appearanceCard.addView(modeRow);
@@ -590,6 +684,9 @@ public class MainActivity extends Activity {
         tempLabel.setPadding(0, dp(12), 0, dp(4));
         settingsCard.addView(tempLabel);
         SeekBar slider = new SeekBar(this);
+        slider.setProgressTintList(ColorStateList.valueOf(cPrimary));
+        slider.setThumbTintList(ColorStateList.valueOf(cPrimary));
+        slider.setProgressBackgroundTintList(ColorStateList.valueOf(cSurfaceContainerHigh));
         slider.setMax(11); // 0.1 .. 1.2 step 0.1
         slider.setProgress(Math.max(0, Math.min(11, Math.round((temperature - 0.1f) / 0.1f))));
         slider.getProgressDrawable().setTint(cPrimary);
@@ -688,7 +785,7 @@ public class MainActivity extends Activity {
         // 关于
         LinearLayout aboutCard = card();
         aboutCard.addView(text("关于", 16, cOnSurface, true));
-        TextView about = text("本地 AI 管理器 v1.2\n基于 llama.cpp 的安卓本地大模型运行器，"
+        TextView about = text("本地 AI 管理器 v1.3\n基于 llama.cpp 的安卓本地大模型运行器，"
                 + "模型下载后完全离线推理，对话不离开手机。\n源码：github.com/bingcx555/muse-project",
                 14, cOnSurfaceVariant, false);
         about.setPadding(0, dp(6), 0, 0);
@@ -816,6 +913,9 @@ public class MainActivity extends Activity {
 
         ModelViews views = new ModelViews();
         views.progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        views.progress.setProgressTintList(ColorStateList.valueOf(cPrimary));
+        views.progress.setProgressBackgroundTintList(
+                ColorStateList.valueOf(cSurfaceContainerHigh));
         views.progress.setMax(1000);
         views.progress.getProgressDrawable().setTint(cPrimary);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
@@ -888,7 +988,7 @@ public class MainActivity extends Activity {
     private void showDownloadPrompt() {
         ModelCatalog.Model big = ModelCatalog.MODELS.get(0);   // Qwen2.5-3B
         ModelCatalog.Model small = ModelCatalog.MODELS.get(1); // Qwen2.5-1.5B
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, R.style.Theme_LocalAI_Dialog)
                 .setTitle("先下载一个模型")
                 .setMessage("这个 App 本身不带模型（所以安装包很小），推理在手机本地完成，"
                         + "下载一次之后完全离线、不联网。\n\n"
@@ -933,7 +1033,7 @@ public class MainActivity extends Activity {
                             downloading.remove(m.id);
                             downloaders.remove(m.id);
                             refreshModels();
-                            new AlertDialog.Builder(MainActivity.this)
+                            new AlertDialog.Builder(MainActivity.this, R.style.Theme_LocalAI_Dialog)
                                     .setTitle("下载失败")
                                     .setMessage(message + "\n\n已下载的部分保留着，点「继续下载」可断点续传。")
                                     .setPositiveButton("知道了", null).show();
@@ -977,7 +1077,7 @@ public class MainActivity extends Activity {
                     loadedFileName = null;
                     refreshModels();
                     updateChatStatus();
-                    new AlertDialog.Builder(this)
+                    new AlertDialog.Builder(this, R.style.Theme_LocalAI_Dialog)
                             .setTitle("加载失败").setMessage(err)
                             .setPositiveButton("知道了", null).show();
                 }
@@ -999,7 +1099,7 @@ public class MainActivity extends Activity {
     }
 
     private void confirmDelete(File file) {
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, R.style.Theme_LocalAI_Dialog)
                 .setTitle("删除模型？")
                 .setMessage(file.getName() + "（" + fmtSize(file.length())
                         + "）将被删除，之后可重新下载。")
@@ -1063,14 +1163,16 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Assistant bubble with collapsible <think> section + Markdown answer. */
+    /** Assistant bubble: collapsible <think> + Markdown blocks incl. code. */
     private final class Bubble {
         final LinearLayout root;
         private final TextView thinkHeader;
-        private final TextView thinkBody;
-        private final TextView answerView;
+        private final LinearLayout thinkContainer;
+        private final LinearLayout answerContainer;
         private boolean thinkCollapsed = true;
         private boolean userToggledThink = false;
+        private String lastThinkRaw = null;
+        private String lastAnswerRaw = null;
 
         Bubble() {
             root = new LinearLayout(MainActivity.this);
@@ -1080,7 +1182,7 @@ public class MainActivity extends Activity {
 
             thinkHeader = text("", 14, cOnSurfaceVariant, true);
             thinkHeader.setVisibility(View.GONE);
-            thinkHeader.setPadding(0, dp(2), 0, dp(2));
+            thinkHeader.setPadding(0, dp(8), 0, dp(8));  // 48dp touch target
             thinkHeader.setOnClickListener(v -> {
                 userToggledThink = true;
                 thinkCollapsed = !thinkCollapsed;
@@ -1088,44 +1190,122 @@ public class MainActivity extends Activity {
             });
             root.addView(thinkHeader);
 
-            thinkBody = text("", 14, cOnSurfaceVariant, false);
-            thinkBody.setVisibility(View.GONE);
-            thinkBody.setTextIsSelectable(true);
-            thinkBody.setPadding(dp(10), dp(6), dp(4), dp(8));
-            root.addView(thinkBody);
+            thinkContainer = new LinearLayout(MainActivity.this);
+            thinkContainer.setOrientation(LinearLayout.VERTICAL);
+            thinkContainer.setVisibility(View.GONE);
+            thinkContainer.setPadding(dp(10), dp(2), dp(2), dp(8));
+            root.addView(thinkContainer);
 
-            answerView = text("", 16, cOnSurface, false);
-            answerView.setTextIsSelectable(true);
-            answerView.setMovementMethod(LinkMovementMethod.getInstance());
-            root.addView(answerView);
+            answerContainer = new LinearLayout(MainActivity.this);
+            answerContainer.setOrientation(LinearLayout.VERTICAL);
+            root.addView(answerContainer);
         }
 
         private void updateThinkVisibility() {
-            thinkBody.setVisibility(thinkCollapsed ? View.GONE : View.VISIBLE);
+            thinkContainer.setVisibility(thinkCollapsed ? View.GONE : View.VISIBLE);
             thinkHeader.setText((thinkCollapsed ? "▶ " : "▼ ") + thinkHeader.getTag());
         }
 
         void setContent(String raw, boolean streaming) {
-            Markdown md = new Markdown(cSurfaceContainer, cPrimary, cOutline);
-            Markdown.ThinkSplit split = md.splitThink(raw);
+            Markdown.ThinkSplit split = Markdown.splitThink(raw);
             if (split.think != null && !split.think.isEmpty()) {
                 thinkHeader.setVisibility(View.VISIBLE);
-                String label = split.thinkOpen ? "思考中…" : "思考过程";
-                thinkHeader.setTag(label);
-                // While thinking streams in, keep it open; collapse when done,
-                // unless the user toggled it manually.
+                thinkHeader.setTag(split.thinkOpen ? "思考中…" : "思考过程");
                 if (!userToggledThink) thinkCollapsed = !split.thinkOpen;
-                thinkBody.setText(md.render(split.think));
+                if (!split.think.equals(lastThinkRaw)) {
+                    lastThinkRaw = split.think;
+                    fillBlocks(thinkContainer, split.think, true);
+                }
                 updateThinkVisibility();
             } else {
                 thinkHeader.setVisibility(View.GONE);
-                thinkBody.setVisibility(View.GONE);
+                thinkContainer.setVisibility(View.GONE);
+                lastThinkRaw = null;
             }
             String answer = split.answer == null ? "" : split.answer;
             if (answer.isEmpty() && streaming && split.think == null) answer = "思考中…";
-            answerView.setText(md.render(answer));
-            answerView.setVisibility(answer.isEmpty() ? View.GONE : View.VISIBLE);
+            if (!answer.equals(lastAnswerRaw)) {
+                lastAnswerRaw = answer;
+                fillBlocks(answerContainer, answer, false);
+            }
+            answerContainer.setVisibility(answer.isEmpty() ? View.GONE : View.VISIBLE);
         }
+    }
+
+    /** Render Markdown into a container: text blocks + code block cards. */
+    private void fillBlocks(LinearLayout container, String md, boolean muted) {
+        container.removeAllViews();
+        Markdown renderer = new Markdown(cSurfaceContainer, cPrimary, cOutline);
+        List<Markdown.Block> blocks = Markdown.parseBlocks(md);
+        for (int i = 0; i < blocks.size(); i++) {
+            Markdown.Block block = blocks.get(i);
+            View view = block.code
+                    ? codeBlockView(block)
+                    : textBlockView(renderer, block.content, muted);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.topMargin = dp(8);
+            view.setLayoutParams(lp);
+            container.addView(view);
+        }
+    }
+
+    private TextView textBlockView(Markdown renderer, String content, boolean muted) {
+        TextView tv = text("", muted ? 14 : 16,
+                muted ? cOnSurfaceVariant : cOnSurface, false);
+        tv.setText(renderer.render(content));
+        tv.setTextIsSelectable(true);
+        tv.setMovementMethod(LinkMovementMethod.getInstance());
+        return tv;
+    }
+
+    /** Code block card: header with language name + copy, highlighted body. */
+    private View codeBlockView(Markdown.Block block) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(shape(cSurface, 12, cOutlineVariant));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(4), dp(4), dp(4));
+        header.setBackground(shape(cSurfaceContainer, 12, 0));
+        TextView lang = text(Markdown.displayLang(block.lang), 12, cOnSurfaceVariant, true);
+        lang.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(lang);
+        Button copy = new Button(this);
+        copy.setText("复制");
+        copy.setAllCaps(false);
+        copy.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        copy.setTextColor(cPrimary);
+        copy.setBackground(rippleBg(Color.TRANSPARENT, 16, 0));
+        copy.setMinHeight(dp(36));
+        copy.setPadding(dp(12), 0, dp(12), 0);
+        copy.setStateListAnimator(null);
+        String code = block.content;
+        copy.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("code", code));
+            copy.setText("已复制");
+            copy.postDelayed(() -> copy.setText("复制"), 1500);
+        });
+        header.addView(copy);
+        card.addView(header);
+
+        HorizontalScrollView hscroll = new HorizontalScrollView(this);
+        hscroll.setHorizontalScrollBarEnabled(false);
+        TextView body = new TextView(this);
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        body.setTextColor(cOnSurface);
+        body.setLineSpacing(0, 1.3f);
+        body.setPadding(dp(12), dp(10), dp(12), dp(12));
+        body.setText(Markdown.highlight(code.replaceAll("\n+$", ""), dark));
+        body.setTextIsSelectable(true);
+        hscroll.addView(body);
+        card.addView(hscroll);
+        return card;
     }
 
     private Bubble addBubble(String role, String content) {
@@ -1302,7 +1482,31 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    private TextView snackbarView;
+
+    /** M3 snackbar: inverse surface bar above the navigation bar. */
+    private void toast(String message) {
+        if (rootWrap == null) {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (snackbarView != null) rootWrap.removeView(snackbarView);
+        snackbarView = text(message, 14, dark ? 0xFF1D1B20 : 0xFFF4EFF4, false);
+        snackbarView.setBackground(shape(dark ? 0xFFE6E0E9 : 0xFF322F35, 8, 0));
+        snackbarView.setPadding(dp(16), dp(14), dp(16), dp(14));
+        snackbarView.setElevation(dp(6));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM);
+        lp.setMargins(dp(16), 0, dp(16), dp(96));
+        snackbarView.setLayoutParams(lp);
+        rootWrap.addView(snackbarView);
+        TextView shown = snackbarView;
+        shown.postDelayed(() -> {
+            if (snackbarView == shown) {
+                rootWrap.removeView(shown);
+                snackbarView = null;
+            }
+        }, 2600);
     }
 }

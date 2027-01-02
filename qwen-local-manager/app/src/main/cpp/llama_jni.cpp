@@ -23,8 +23,13 @@ llama_context* g_ctx   = nullptr;
 std::string    g_model_path;
 std::atomic<bool> g_stop{false};
 bool g_backend_ready = false;
+// Tokens whose KV entries currently live in the context, in position order.
+// Reused across calls: a follow-up prompt only prefills the part after the
+// longest common prefix with this sequence.
+std::vector<llama_token> g_cached_tokens;
 
 void free_locked() {
+    g_cached_tokens.clear();
     if (g_ctx)   { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
     g_model_path.clear();
@@ -159,10 +164,6 @@ Java_com_bingcx_localai_LlamaEngine_nativeGenerate(JNIEnv* env, jclass, jstring 
     std::string prompt = jstring_to_std(env, jprompt);
     const int n_ctx = (int) llama_n_ctx(g_ctx);
 
-    // Fresh conversation each call: the Java side sends the full history
-    // already formatted with the chat template.
-    llama_memory_clear(llama_get_memory(g_ctx), true);
-
     std::vector<llama_token> tokens(prompt.size() + 16);
     int n_prompt = llama_tokenize(vocab, prompt.c_str(), (int32_t) prompt.size(),
                                   tokens.data(), (int32_t) tokens.size(),
@@ -176,13 +177,33 @@ Java_com_bingcx_localai_LlamaEngine_nativeGenerate(JNIEnv* env, jclass, jstring 
     if (n_prompt >= n_ctx - 8) return -4;  // prompt alone fills the context
     tokens.resize(n_prompt);
 
-    // Prefill in chunks of n_batch.
+    // KV cache reuse: the Java side sends the full history each turn, so the
+    // new prompt almost always extends what is already decoded. Keep the
+    // longest common prefix, drop KV entries after it, prefill only the rest.
+    int prefix = 0;
+    int limit = std::min(n_prompt, (int) g_cached_tokens.size());
+    while (prefix < limit && g_cached_tokens[prefix] == tokens[prefix]) prefix++;
+    if (prefix == n_prompt) prefix = n_prompt - 1;  // need fresh logits
+    llama_memory_t mem = llama_get_memory(g_ctx);
+    if (prefix < (int) g_cached_tokens.size()) {
+        if (!llama_memory_seq_rm(mem, 0, prefix, -1)) {
+            // Partial removal unsupported: fall back to a full prefill.
+            llama_memory_clear(mem, true);
+            prefix = 0;
+        }
+        g_cached_tokens.resize(prefix);
+    }
+    LOGI("prompt %d tokens, reusing %d cached", n_prompt, prefix);
+
+    // Prefill the non-cached tail in chunks of n_batch.
     const int n_batch = (int) llama_n_batch(g_ctx);
-    for (int i = 0; i < n_prompt; i += n_batch) {
+    for (int i = prefix; i < n_prompt; i += n_batch) {
         if (g_stop) return 0;
         int chunk = std::min(n_batch, n_prompt - i);
         llama_batch batch = llama_batch_get_one(tokens.data() + i, chunk);
         if (llama_decode(g_ctx, batch) != 0) return -5;
+        g_cached_tokens.insert(g_cached_tokens.end(),
+                               tokens.begin() + i, tokens.begin() + i + chunk);
     }
 
     llama_sampler* smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
@@ -209,6 +230,7 @@ Java_com_bingcx_localai_LlamaEngine_nativeGenerate(JNIEnv* env, jclass, jstring 
         generated++;
         llama_batch batch = llama_batch_get_one(&id, 1);
         if (llama_decode(g_ctx, batch) != 0) break;
+        g_cached_tokens.push_back(id);
         pos++;
     }
     llama_sampler_free(smpl);

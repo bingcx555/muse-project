@@ -221,4 +221,125 @@ final class Markdown {
         }
         if (pos < text.length()) out.append(text.substring(pos));
     }
+
+    // ---------- block parsing (text vs fenced code) ----------
+
+    static final class Block {
+        final boolean code;
+        final String lang;
+        final String content;
+        Block(boolean code, String lang, String content) {
+            this.code = code; this.lang = lang; this.content = content;
+        }
+    }
+
+    static java.util.List<Block> parseBlocks(String md) {
+        java.util.List<Block> blocks = new java.util.ArrayList<>();
+        if (md == null || md.isEmpty()) return blocks;
+        String[] lines = md.replace("\r\n", "\n").split("\n", -1);
+        StringBuilder cur = new StringBuilder();
+        boolean inCode = false;
+        String lang = "";
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("```")) {
+                if (!inCode) {
+                    if (cur.toString().trim().length() > 0)
+                        blocks.add(new Block(false, "", cur.toString().trim()));
+                    cur.setLength(0);
+                    lang = trimmed.substring(3).trim().split("\\s+")[0].toLowerCase();
+                    inCode = true;
+                } else {
+                    blocks.add(new Block(true, lang, cur.toString()));
+                    cur.setLength(0);
+                    inCode = false;
+                }
+                continue;
+            }
+            if (cur.length() > 0) cur.append('\n');
+            cur.append(line);
+        }
+        if (inCode) {
+            blocks.add(new Block(true, lang, cur.toString()));
+        } else if (cur.toString().trim().length() > 0) {
+            blocks.add(new Block(false, "", cur.toString().trim()));
+        }
+        return blocks;
+    }
+
+    static String displayLang(String lang) {
+        if (lang == null || lang.isEmpty()) return "代码";
+        switch (lang) {
+            case "py": return "Python";
+            case "js": return "JavaScript";
+            case "ts": return "TypeScript";
+            case "cpp": case "c++": return "C++";
+            case "cs": case "c#": return "C#";
+            case "sh": case "bash": case "shell": case "zsh": return "Shell";
+            case "yml": return "YAML";
+            case "md": return "Markdown";
+            case "kt": return "Kotlin";
+            case "rs": return "Rust";
+            case "golang": return "Go";
+            default:
+                return Character.toUpperCase(lang.charAt(0)) + lang.substring(1);
+        }
+    }
+
+    // ---------- syntax highlighting ----------
+
+    private static final java.util.Set<String> KEYWORDS = new java.util.HashSet<>(
+            java.util.Arrays.asList(
+            "abstract","as","async","await","boolean","break","case","catch","char",
+            "class","const","continue","def","default","defer","delete","do","double",
+            "else","enum","export","extends","extern","false","final","finally","float",
+            "for","from","func","function","go","if","implements","import","in","int",
+            "interface","internal","is","lambda","let","long","match","namespace","new",
+            "none","null","object","package","pass","private","protected","public",
+            "return","sealed","short","signed","static","struct","super","switch",
+            "this","throw","throws","true","try","type","typedef","typeof","unsigned",
+            "using","val","var","virtual","void","volatile","when","while","yield",
+            "print","println","printf","len","range","self","fun","fn","mut","impl",
+            "trait","where","echo","then","fi","done","local","include","require"));
+
+    private static final Pattern TOKEN = Pattern.compile(
+            "(//[^\\n]*|#[^\\n]*|/\\*[\\s\\S]*?\\*/|--[^\\n]*)"          // comment
+            + "|(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\])*`)" // string
+            + "|\\b(0[xX][0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b" // number
+            + "|(@[A-Za-z_]\\w*)"                                          // annotation
+            + "|\\b([A-Za-z_]\\w*)\\b");                                   // word
+
+    /** Generic syntax highlighting; colors follow the light/dark theme. */
+    static CharSequence highlight(String code, boolean dark) {
+        int cKeyword = dark ? 0xFFD0BCFF : 0xFF6750A4;
+        int cString  = dark ? 0xFFA5D6A7 : 0xFF2E7D32;
+        int cComment = dark ? 0xFF9E9E9E : 0xFF757575;
+        int cNumber  = dark ? 0xFFFFCC80 : 0xFFE65100;
+        int cType    = dark ? 0xFF82D3D8 : 0xFF00696D;
+        int cAnnot   = dark ? 0xFFFFB3B3 : 0xFF9C4146;
+        SpannableStringBuilder out = new SpannableStringBuilder(code == null ? "" : code);
+        Matcher m = TOKEN.matcher(out);
+        while (m.find()) {
+            int color = 0;
+            boolean italic = false;
+            if (m.group(1) != null) { color = cComment; italic = true; }
+            else if (m.group(2) != null) color = cString;
+            else if (m.group(3) != null) color = cNumber;
+            else if (m.group(4) != null) color = cAnnot;
+            else if (m.group(5) != null) {
+                String w = m.group(5);
+                if (KEYWORDS.contains(w.toLowerCase())) color = cKeyword;
+                else if (Character.isUpperCase(w.charAt(0))) color = cType;
+            }
+            if (color != 0) {
+                out.setSpan(new ForegroundColorSpan(color), m.start(), m.end(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                if (italic) out.setSpan(new StyleSpan(Typeface.ITALIC), m.start(), m.end(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                if (color == cKeyword) out.setSpan(new StyleSpan(Typeface.BOLD),
+                        m.start(), m.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        return out;
+    }
 }
